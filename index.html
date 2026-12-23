@@ -7,10 +7,14 @@ label{display:block;color:#b9c7db;margin-bottom:8px}input,select,button{font:inh
 button{cursor:pointer;background:#2563eb;font-weight:bold}button:disabled{opacity:.4}strong{font-size:24px;display:block}
 .scroll{overflow:auto;max-height:65vh}table{border-collapse:collapse;width:100%;white-space:nowrap}th,td{padding:11px;border-bottom:1px solid #35445b;text-align:left}td.n{text-align:right;font-variant-numeric:tabular-nums}
 th{position:sticky;top:0;background:#24344b;cursor:pointer}tr.dup td{color:#fbbf24}#status{white-space:pre-wrap}
+body{background:repeating-radial-gradient(circle at 0 0,#3b1d5e 0 60px,#8a2f62 60px 120px,#c65a2e 120px 180px,#b8860b 180px 240px,#176b6b 240px 300px) fixed;min-height:100vh}
+body.foto{background:#101827 center/cover fixed}
+main{background:#101827ee;border-radius:16px;padding:8px 24px 24px}
 </style></head><body><main>
 <h1>Tabel Withdraw</h1><p>Gabungkan banyak file withdraw menjadi satu tabel. File diproses di browser.</p>
 <div class="panel grid">
 <div><label for="files">File withdraw (bisa pilih banyak)</label><input id="files" type="file" accept=".xlsx,.xls,.csv" multiple></div>
+<div><label for="bg">Gambar background (opsional)</label><input id="bg" type="file" accept="image/*"></div>
 <div><button id="clear">Kosongkan semua</button></div>
 </div>
 <p id="status" role="status">Belum ada file.</p>
@@ -109,5 +113,6 @@ const table=()=>[viewCols,...view.map(r=>viewCols.map(c=>r[c]??''))];
 $('xlsx').onclick=()=>{const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(table()),'Withdraw');XLSX.writeFile(wb,'tabel_withdraw.xlsx')};
 $('csv').onclick=()=>{const esc=v=>{let s=String(v);if(typeof v==='string'&&/^[=+\-@\t\r]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'};
  const u=URL.createObjectURL(new Blob(['\ufeff'+table().map(r=>r.map(esc).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'})),a=document.createElement('a');a.href=u;a.download='tabel_withdraw.csv';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)};
+$('bg').onchange=e=>{const f=e.target.files[0];if(!f)return;document.body.className='foto';document.body.style.backgroundImage='url("'+URL.createObjectURL(f)+'")'};
 render();
 </script></body></html>
