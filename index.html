@@ -1,0 +1,113 @@
+<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Tabel Withdraw</title>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<style>
+*{box-sizing:border-box}body{font:15px system-ui;background:#101827;color:#e5eaf2;margin:0;padding:24px}main{max-width:1300px;margin:auto}h1{margin-bottom:4px}p,small{color:#aab8cb}
+.panel{background:#1c293b;border:1px solid #35445b;border-radius:12px;padding:20px;margin:18px 0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:16px;align-items:end}
+label{display:block;color:#b9c7db;margin-bottom:8px}input,select,button{font:inherit;background:#101827;color:#fff;border:1px solid #52627a;padding:10px;border-radius:6px;max-width:100%}
+button{cursor:pointer;background:#2563eb;font-weight:bold}button:disabled{opacity:.4}strong{font-size:24px;display:block}
+.scroll{overflow:auto;max-height:65vh}table{border-collapse:collapse;width:100%;white-space:nowrap}th,td{padding:11px;border-bottom:1px solid #35445b;text-align:left}td.n{text-align:right;font-variant-numeric:tabular-nums}
+th{position:sticky;top:0;background:#24344b;cursor:pointer}tr.dup td{color:#fbbf24}#status{white-space:pre-wrap}
+</style></head><body><main>
+<h1>Tabel Withdraw</h1><p>Gabungkan banyak file withdraw menjadi satu tabel. File diproses di browser.</p>
+<div class="panel grid">
+<div><label for="files">File withdraw (bisa pilih banyak)</label><input id="files" type="file" accept=".xlsx,.xls,.csv" multiple></div>
+<div><button id="clear">Kosongkan semua</button></div>
+</div>
+<p id="status" role="status">Belum ada file.</p>
+<div class="grid" id="summary"></div>
+<div class="panel">
+<div class="grid">
+<div><label for="view">Tampilan</label><select id="view"><option value="all">Semua transaksi</option><option value="user">Rekap per username</option></select></div>
+<div><label for="search">Cari</label><input id="search" placeholder="Username, bank, rekening"></div>
+<div><label for="st">Status</label><select id="st"><option value="">Semua status</option></select></div>
+<div><label><input id="nodup" type="checkbox"> Sembunyikan baris duplikat</label></div>
+<div><button id="xlsx" disabled>Download Excel</button> <button id="csv" disabled>Download CSV</button></div>
+</div>
+<p id="count"></p>
+<div class="scroll"><table><thead><tr id="head"></tr></thead><tbody id="body"></tbody></table></div>
+</div>
+<small>Baris kuning = isinya sama persis dengan baris sebelumnya (cek apakah file terupload dua kali). Total menghitung semua status, jadi pilih status jika ada withdraw yang ditolak atau pending.</small>
+</main>
+<script>
+const $=id=>document.getElementById(id), fmt=n=>n.toLocaleString('id-ID',{maximumFractionDigits:2}), key=s=>String(s??'').toLowerCase().replace(/[^a-z0-9]/g,'');
+// Nama header yang dikenali. Tambahkan di sini kalau header file kamu berbeda.
+const ALIAS={
+ Username:['username','user','userid','namauser','player','playerid','loginid','idpemain'],
+ Nominal:['withdraw','wd','nominal','jumlah','amount','nominalwithdraw','jumlahwithdraw','withdrawamount','nominalwd','jumlahwd','totalwithdraw'],
+ Tanggal:['tanggal','date','tgl','waktu','datetime','createdat','tanggalwithdraw'],
+ Status:['status'],
+ Bank:['bank','namabank','bankname'],
+ 'No Rekening':['norekening','norek','rekening','accountnumber','accountno','nomorrekening'],
+ 'Nama Rekening':['namarekening','accountname','atasnama']
+};
+const canon=h=>Object.keys(ALIAS).find(c=>ALIAS[c].includes(key(h)));
+let rows=[],cols=[],shown=[],view=[],viewCols=[],sort='',dir=1,log=[];
+
+function num(v){if(typeof v==='number'&&Number.isFinite(v))return v;let s=String(v).trim().replace(/\s|Rp|IDR/gi,'');if(/^\(.*\)$/.test(s))s='-'+s.slice(1,-1);
+ if(s.includes(',')&&s.includes('.'))s=s.lastIndexOf(',')>s.lastIndexOf('.')?s.replace(/\./g,'').replace(',','.'):s.replace(/,/g,'');
+ else if(/^-?\d{1,3}(,\d{3})+$/.test(s))s=s.replace(/,/g,'');else if(/^-?\d{1,3}(\.\d{3})+$/.test(s))s=s.replace(/\./g,'');else s=s.replace(',','.');
+ return /^-?\d+(\.\d+)?$/.test(s)?Number(s):null}
+
+async function addFile(file){
+ const csv=/\.csv$/i.test(file.name);
+ const wb=XLSX.read(csv?await file.text():await file.arrayBuffer(),{type:csv?'string':'array',raw:csv});
+ let added=0,noUser=0,bad=[],found=false;
+ for(const sn of wb.SheetNames){
+  const opt={header:1,defval:'',blankrows:true}, ws=wb.Sheets[sn];
+  const raw=XLSX.utils.sheet_to_json(ws,{...opt,raw:true}), text=XLSX.utils.sheet_to_json(ws,{...opt,raw:false});
+  const h=raw.slice(0,30).findIndex(r=>{const c=r.map(canon);return c.includes('Username')&&c.includes('Nominal')});
+  if(h<0)continue; found=true;
+  const used=new Set(), names=raw[h].map(x=>{let n=canon(x);if(!n||used.has(n))n=String(x).trim();if(n==='Sumber')n='Sumber (asli)';used.add(n);return n});
+  names.forEach(n=>{if(n&&!cols.includes(n))cols.push(n)});
+  for(let i=h+1;i<raw.length;i++){
+   if(!raw[i].some(v=>String(v).trim()!==''))continue;
+   const o={};
+   names.forEach((n,j)=>{if(!n)return;const v=raw[i][j]??'';let t=String(text[i]?.[j]??'').trim();if(typeof v==='number'&&/E\+/i.test(t))t=String(v);o[n]=n==='Nominal'?v:t});
+   if(!o.Username){noUser++;continue}
+   const amt=num(o.Nominal);
+   if(amt===null){bad.push(sn+' baris '+(i+1));continue}
+   o.Nominal=Math.abs(amt); o.Sumber=file.name+' / '+sn; rows.push(o); added++;
+  }
+ }
+ if(!found)return file.name+': header username + nominal/withdraw tidak ditemukan.';
+ return file.name+': '+added+' transaksi'+(noUser?', '+noUser+' baris tanpa username dilewati':'')+(bad.length?', nominal tidak valid di '+bad.join(', '):'');
+}
+
+function markDup(){const seen=new Set();for(const r of rows){const k=JSON.stringify(cols.map(c=>c==='Username'?String(r[c]).toLowerCase():r[c]??''));r._dup=seen.has(k);seen.add(k)}}
+
+$('files').onchange=async e=>{
+ const list=[...e.target.files];e.target.value='';
+ if(typeof XLSX==='undefined'){$('status').textContent='Library Excel belum termuat. Cek internet lalu refresh.';return}
+ $('files').disabled=true;$('status').textContent='Memproses…';
+ for(const f of list){try{log.push(await addFile(f))}catch(err){log.push(f.name+': gagal dibaca ('+err.message+')')}}
+ markDup();
+ const cur=$('st').value;$('st').replaceChildren(new Option('Semua status',''),...[...new Set(rows.map(r=>r.Status).filter(Boolean))].map(s=>new Option(s,s)));$('st').value=cur;
+ $('status').textContent=log.join('\n');$('files').disabled=false;render();
+};
+$('clear').onclick=()=>{rows=[];cols=[];log=[];sort='';$('st').replaceChildren(new Option('Semua status',''));$('search').value='';$('status').textContent='Belum ada file.';render()};
+
+function render(){
+ const q=$('search').value.trim().toLowerCase(),st=$('st').value;
+ shown=rows.filter(r=>(!st||r.Status===st)&&(!$('nodup').checked||!r._dup)&&(!q||cols.some(c=>String(r[c]??'').toLowerCase().includes(q))));
+ const users=new Map();
+ for(const r of shown){const k=r.Username.toLowerCase(),u=users.get(k)||{Username:r.Username,'Jumlah WD':0,'Total Withdraw':0};u['Jumlah WD']++;u['Total Withdraw']+=r.Nominal;users.set(k,u)}
+ if($('view').value==='user'){view=[...users.values()];viewCols=['Username','Jumlah WD','Total Withdraw']}
+ else{view=[...shown];const first=['Tanggal','Username','Nominal'].filter(c=>cols.includes(c));viewCols=rows.length?[...first,...cols.filter(c=>!first.includes(c)),'Sumber']:[]}
+ if(viewCols.includes(sort))view.sort((a,b)=>{const x=a[sort]??'',y=b[sort]??'';return dir*(typeof x==='number'&&typeof y==='number'?x-y:String(x).localeCompare(String(y),'id',{numeric:true}))});
+ $('head').replaceChildren(...viewCols.map(c=>{const th=document.createElement('th');th.textContent=c+' ↕';th.onclick=()=>{dir=sort===c?-dir:1;sort=c;render()};return th}));
+ const frag=document.createDocumentFragment();
+ for(const r of view.slice(0,2000)){const tr=document.createElement('tr');if(r._dup)tr.className='dup';
+  for(const c of viewCols){const td=document.createElement('td'),v=r[c]??'';if(typeof v==='number'){td.className='n';td.textContent=fmt(v)}else td.textContent=v;tr.append(td)}frag.append(tr)}
+ $('body').replaceChildren(frag);
+ $('count').textContent=view.length+' baris'+(view.length>2000?' (tampil 2.000 pertama, download berisi semua)':'');
+ $('summary').replaceChildren(...[['Total withdraw',shown.reduce((s,r)=>s+r.Nominal,0)],['Transaksi',shown.length],['Username',users.size],['Duplikat',rows.filter(r=>r._dup).length]].map(([l,v])=>{const d=document.createElement('div');d.className='panel';const a=document.createElement('label'),b=document.createElement('strong');a.textContent=l;b.textContent=fmt(v);d.append(a,b);return d}));
+ $('xlsx').disabled=$('csv').disabled=!view.length;
+}
+for(const id of ['view','search','st','nodup'])$(id).oninput=render;
+
+const table=()=>[viewCols,...view.map(r=>viewCols.map(c=>r[c]??''))];
+$('xlsx').onclick=()=>{const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(table()),'Withdraw');XLSX.writeFile(wb,'tabel_withdraw.xlsx')};
+$('csv').onclick=()=>{const esc=v=>{let s=String(v);if(typeof v==='string'&&/^[=+\-@\t\r]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'};
+ const u=URL.createObjectURL(new Blob(['\ufeff'+table().map(r=>r.map(esc).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'})),a=document.createElement('a');a.href=u;a.download='tabel_withdraw.csv';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)};
+render();
+</script></body></html>
